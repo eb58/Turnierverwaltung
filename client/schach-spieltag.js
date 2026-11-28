@@ -223,7 +223,7 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
     const zaehlen = () => {
       const n = checkboxen.filter(input => input.checked).length;
       const verteilung = zustand.manuell ? ' · Paare und höchstens eine Dreiergruppe; wer nicht eingeteilt ist, pausiert'
-        : `${n % 2 ? ' · eine Dreiergruppe, übrige Spieler in Paaren' : ' · alle Spieler in Paaren'}; ohne passende offene Partie pausieren einzelne Spieler`;
+        : ' · Die Auslosung teilt möglichst viele Spieler in Paare und bei Bedarf in eine Dreiergruppe ein. Übrige Anwesende pausieren.';
       anzahl.textContent = `${n} Spieler anwesend${n >= 2 ? verteilung : ' · mindestens zwei auswählen'}`;
       zeichnen();
       const gesperrt = n < 2 || (zustand.manuell && !gueltig);

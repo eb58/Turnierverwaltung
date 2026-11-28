@@ -1,6 +1,6 @@
 import { turnierFortschritt, turnierPlatzierungen, turnierTabelle } from './turnier-domain.js?v=8';
 import { istSchach, schachErgebnisText, schachPunkte, schachKreuztabelle } from './schach-domain.js?v=7';
-import { renderSchachSpieltag, renderSchachHistorie } from './schach-spieltag.js?v=22';
+import { renderSchachSpieltag, renderSchachHistorie } from './schach-spieltag.js?v=23';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className = '') => {
