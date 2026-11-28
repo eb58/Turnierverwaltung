@@ -3,6 +3,9 @@ import { schachErgebnisText, schachLetzterSpieltag, schachNachtragbar, schachPun
 const historieOffen = new Map();
 const historieBearbeiten = new Map();
 const datumText = datum => datum.split('-').reverse().join('.');
+const pausenAnzeigen = (element, tag, namen, el) => {
+  if (tag.pausierend?.length) element.append(el('p', `Pausieren: ${tag.pausierend.map(id => namen.get(id)).join(', ')}`, 'hint'));
+};
 
 export const renderSchachHistorie = (turnier, { el, bearbeiten, ergebnisForm, neuZeichnen }) => {
   const tage = [...(turnier.historischeSpieltage ?? []), ...(turnier.spieltage ?? []).filter(tag => tag.status === 'beendet')]
@@ -30,6 +33,7 @@ export const renderSchachHistorie = (turnier, { el, bearbeiten, ergebnisForm, ne
     const imBearbeiten = korrigierbar && (historieBearbeiten.get(tag.id) ?? false);
     if (bearbeiten && nachtragbar) details.append(el('p', `Offene Partien dieses Spieltags können nachgetragen werden, solange sie nicht an einem späteren Spieltag neu ausgelost wurden.${imBearbeiten ? '' : ' Dazu „Ergebnisse bearbeiten“ wählen.'}`, 'hint management-only'));
     details.append(el('p', `${tag.anwesenheitVollstaendig === false ? 'Mitgespielt' : 'Anwesend'}: ${tag.anwesend.map(id => namen.get(id)).join(', ')}`, 'muted'));
+    pausenAnzeigen(details, tag, namen, el);
     if (tag.gruppen?.length) details.append(el('p', 'Der jeweils zuerst genannte Spieler hat Weiß.', 'hint'));
     const tabelle = el('table'), head = el('thead'), kopf = el('tr');
     for (const titel of ['Paarung', tag.paarungen ? 'Hin- und Rückspiel gesamt' : 'Ergebnis']) {
@@ -72,14 +76,16 @@ const auslosungOffen = new Map();
 const einteilungen = new Map();
 const paarSchluessel = (a, b) => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
-// Bretter passend zur Anwesenheit: Paare und bei ungerader Anzahl eine Dreiergruppe am Ende.
-const einteilungAnpassen = (gruppen, anwesend) => {
-  const da = new Set(anwesend), anzahl = Math.floor(anwesend.length / 2);
-  return Array.from({ length: anzahl }, (_, g) => Array.from({ length: anwesend.length % 2 && g === anzahl - 1 ? 3 : 2 }, (_, p) => {
-    const id = gruppen[g]?.[p];
-    return id != null && da.has(id) ? id : null;
-  }));
+// Bretter passend zur Anwesenheit: so viele Paare, dass alle spielen könnten, und ab drei Anwesenden
+// eine Dreiergruppe am Ende. Leere Bretter bleiben unbenutzt, wer nicht eingeteilt ist, pausiert.
+export const einteilungAnpassen = (gruppen, anwesend) => {
+  const da = new Set(anwesend), platz = id => id != null && da.has(id) ? id : null;
+  const paare = gruppen.filter(gruppe => gruppe.length === 2), dreier = gruppen.find(gruppe => gruppe.length === 3) ?? [];
+  const result = Array.from({ length: Math.floor(anwesend.length / 2) }, (_, g) => [platz(paare[g]?.[0]), platz(paare[g]?.[1])]);
+  if (anwesend.length >= 3) result.push([0, 1, 2].map(p => platz(dreier[p])));
+  return result;
 };
+export const einteilungBesetzt = gruppen => gruppen.filter(gruppe => gruppe.some(id => id !== null));
 
 export const renderSchachSpieltag = (turnier, hilfe) => {
   const { el, bearbeiten, busy, setBusy, request, aktualisieren, meldung, bestaetigen, ergebnisForm, paarungsText, abgeschlossen, sieger } = hilfe;
@@ -171,10 +177,10 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
     const zeichnen = () => {
       const anwesendJetzt = anwesendIds();
       zustand.gruppen = einteilungAnpassen(zustand.gruppen, anwesendJetzt);
-      brett.hidden = !zustand.manuell; brett.replaceChildren(); gueltig = zustand.gruppen.length > 0;
+      brett.hidden = !zustand.manuell; brett.replaceChildren(); gueltig = einteilungBesetzt(zustand.gruppen).length > 0;
       const platziert = new Set(zustand.gruppen.flat()), frei = anwesendJetzt.filter(id => !platziert.has(id));
       const pool = el('div', undefined, 'einteilung-pool'); ablage(pool, null);
-      pool.append(el('p', frei.length ? 'Noch nicht eingeteilt – auf ein Brett ziehen oder antippen und dann den Platz wählen:' : 'Alle Anwesenden sind eingeteilt.', 'hint'));
+      pool.append(el('p', frei.length ? 'Noch nicht eingeteilt (pausieren heute) – auf ein Brett ziehen oder antippen und dann den Platz wählen:' : 'Alle Anwesenden sind eingeteilt.', 'hint'));
       for (const id of frei) pool.append(chip(id));
       const grid = el('div', undefined, 'einteilung-gruppen');
       zustand.gruppen.forEach((gruppe, g) => {
@@ -194,7 +200,8 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
         });
         card.append(plaetze);
         const paare = gruppe.slice(1).map(gegner => [gruppe[0], gegner]);
-        if (gruppe.includes(null)) { gueltig = false; card.append(el('p', 'Noch unvollständig', 'muted')); }
+        if (gruppe.every(id => id === null)) card.append(el('p', 'Bleibt leer, wenn niemand eingeteilt wird', 'muted'));
+        else if (gruppe.includes(null)) { gueltig = false; card.append(el('p', 'Noch unvollständig', 'muted')); }
         else {
           const gespielt = paare.filter(([a, b]) => !offenePaare.has(paarSchluessel(a, b)));
           if (gespielt.length) { gueltig = false; card.append(el('p', `Keine offene Partie mehr: ${gespielt.map(([a, b]) => `${namen.get(a)} – ${namen.get(b)}`).join(', ')}`, 'fehler')); }
@@ -215,7 +222,9 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
     for (const button of [alle, keine]) button.type = 'button';
     const zaehlen = () => {
       const n = checkboxen.filter(input => input.checked).length;
-      anzahl.textContent = `${n} Spieler anwesend${n >= 2 ? n % 2 ? ' · eine Dreiergruppe, übrige Spieler in Paaren' : ' · alle Spieler in Paaren' : ' · mindestens zwei auswählen'}`;
+      const verteilung = zustand.manuell ? ' · Paare und höchstens eine Dreiergruppe; wer nicht eingeteilt ist, pausiert'
+        : `${n % 2 ? ' · eine Dreiergruppe, übrige Spieler in Paaren' : ' · alle Spieler in Paaren'}; ohne passende offene Partie pausieren einzelne Spieler`;
+      anzahl.textContent = `${n} Spieler anwesend${n >= 2 ? verteilung : ' · mindestens zwei auswählen'}`;
       zeichnen();
       const gesperrt = n < 2 || (zustand.manuell && !gueltig);
       los.textContent = zustand.manuell ? 'Paarungen übernehmen' : aktiv ? 'Neu auslosen' : 'Paarungen auslosen';
@@ -236,7 +245,7 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
         : { titel: 'Neu auslosen?', text: 'Die bisherige Einteilung dieses Spieltags wird ersetzt.', bestaetigung: 'Neu auslosen' })) return;
       setBusy(true);
       try {
-        const result = await request(`auslosen&turnier=${turnier.id}`, { method: 'POST', body: JSON.stringify({ version: turnier.version, datum: datum.value, anwesend: anwesendIds(), freiePartien: false, paarungen: manuell ? zustand.gruppen : undefined }) });
+        const result = await request(`auslosen&turnier=${turnier.id}`, { method: 'POST', body: JSON.stringify({ version: turnier.version, datum: datum.value, anwesend: anwesendIds(), freiePartien: false, paarungen: manuell ? einteilungBesetzt(zustand.gruppen) : undefined }) });
         zustand.gruppen = null;
         aktualisieren(result.turnier); meldung(manuell ? 'Paarungen übernommen.' : 'Anwesende Spieler ausgelost.', 'erfolg');
       } catch (error) { meldung(error.message); }
@@ -255,6 +264,7 @@ export const renderSchachSpieltag = (turnier, hilfe) => {
     section.append(el('h4', `${tag}.${monat}.${jahr}${aktiv ? '' : ' · beendet'}`));
     const anwesend = new Set(letzter.anwesend);
     section.append(el('p', `Anwesend: ${letzter.anwesend.map(id => namen.get(id)).join(', ')}`, 'muted'));
+    pausenAnzeigen(section, letzter, namen, el);
     const abwesend = turnier.teilnehmer.filter(person => !anwesend.has(person.id));
     if (abwesend.length) section.append(el('p', `Nicht anwesend: ${abwesend.map(person => person.name).join(', ')}`, 'muted'));
     const grid = el('div', undefined, 'spieltag-gruppen'); let freieAnzahl = 0;

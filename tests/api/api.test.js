@@ -635,13 +635,18 @@ test('Neu auslosen ist erst wieder möglich, wenn alle Ergebnisse des laufenden 
 test('Turnierleitung kann die Paarungen eines Spieltags selbst festlegen', async () => {
   const t = await schachTurnier('Händische Paarungen', { durchgaenge: 2 });
   const [g, b, c, d] = t.stand().teilnehmer.map(person => person.id);
-  for (const paarungen of [[[g, b]], [[g, b], [c, c]], [[g, b, c], [d]], [[g, b], [c, 99]]]) {
+  for (const paarungen of [[], [[g, b], [c, c]], [[g, b, c], [d]], [[g, b], [c, 99]], [[g, b, c], [g, d, b]]]) {
     assert.equal((await t.auslosen('2026-11-01', [g, b, c, d], paarungen)).status, 400);
   }
-  let antwort = await t.auslosen('2026-11-01', [g, b, c, d], [[c, g], [d, b]]);
+  // Nicht eingeteilte Anwesende pausieren.
+  let antwort = await t.auslosen('2026-11-01', [g, b, c, d], [[g, b]]);
+  assert.equal(antwort.status, 200, antwort.payload.error);
+  assert.deepEqual(antwort.payload.turnier.spieltage[0].pausierend, [c, d]);
+  antwort = await t.auslosen('2026-11-01', [g, b, c, d], [[c, g], [d, b]]);
   assert.equal(antwort.status, 200, antwort.payload.error);
   let tag = antwort.payload.turnier.spieltage[0];
   assert.deepEqual(tag.gruppen.map(gruppe => gruppe.spieler), [[c, g], [d, b]]);
+  assert.equal('pausierend' in tag, false);
   // Bei Hin- und Rückspiel gehören beide offenen Partien zum Paar.
   assert.ok(tag.gruppen.every(gruppe => gruppe.spiele.length === 2));
   antwort = await t.auslosen('2026-11-01', [g, b, c], [[g, b, c]]);

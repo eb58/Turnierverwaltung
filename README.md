@@ -135,9 +135,9 @@ Die Auslosung verwendet offene Turnierpartien und teilt nur Anwesende ein. Bei u
 
 Bei Hin- und Rückspiel merkt sich die Auslosung, wer an früheren Spieltagen nur eine Partie hatte, also als Gegner in der Dreiergruppe oder in einem Paar mit nur noch einer offenen Partie. Diese Spieler bekommen nur dann wieder nur eine Partie, wenn sich die Anwesenden sonst nicht vollständig einteilen lassen. Wer bisher am häufigsten nur eine Partie hatte, wird zuerst berücksichtigt. Die händische Einteilung mit **Selbst einteilen** bleibt davon unberührt.
 
-Alternativ kann die Turnierleitung mit **Selbst einteilen** die Paarungen per Drag & Drop (oder Antippen) festlegen. Die Brettreihenfolge bleibt erhalten; der Server akzeptiert nur Paarungen mit offenen Turnierpartien und genau eine Dreiergruppe bei ungerader Anwesenheit.
+Alternativ kann die Turnierleitung mit **Selbst einteilen** die Paarungen per Drag & Drop (oder Antippen) festlegen. Die Brettreihenfolge bleibt erhalten; leere Bretter entfallen. Der Server akzeptiert nur Paarungen mit offenen Turnierpartien und höchstens eine Dreiergruppe. Nicht eingeteilte Anwesende pausieren.
 
-Ist für die ausgewählten Anwesenden keine vollständige Einteilung mit offenen Turnierpartien möglich, zeigt die Anwendung dies an.
+Ist für die ausgewählten Anwesenden keine vollständige Einteilung mit offenen Turnierpartien möglich, teilt die automatische Auslosung möglichst viele Spieler ein. Die übrigen bleiben als anwesend gespeichert und werden im Spieltag und im Verlauf als pausierend angezeigt. Dabei kann auch bei gerader Anwesenheit eine Dreiergruppe entstehen. Nur wenn zwischen den Anwesenden gar keine Partie mehr offen ist, wird kein Spieltag angelegt.
 
 Solange der laufende Spieltag keine erfassten Ergebnisse enthält, kann neu ausgelost werden. Nach dem ersten Ergebnis muss der Spieltag zuerst beendet werden. Offene Partien bleiben für spätere Spieltage verfügbar. Ergebnisse eines beendeten Spieltags können unter **Bisherige Spieltage** nachgetragen werden, bis die betreffende Partie an einem späteren Spieltag neu ausgelost wird.
 

@@ -339,7 +339,10 @@ test('Abgeschlossene Begegnungen bleiben unverändert und freie Partien benötig
         if (schachPaarSchluessel($spiel['a'], $spiel['b']) !== '1-2') $turnier = turnierErgebnis($turnier, $spiel['id'], ['punkteA' => 1, 'punkteB' => 0]);
     }
     $payload = ['anwesend' => [1, 2, 3, 4], 'datum' => '2026-10-23'];
-    apiFehler(fn() => schachAuslosen($turnier, $payload));
+    $teilweise = schachAuslosen($turnier, $payload);
+    gleich([3, 4], $teilweise['spieltage'][0]['pausierend']);
+    gleich($payload['anwesend'], $teilweise['spieltage'][0]['anwesend']);
+    gleich($teilweise['spieltage'], schachSpieltagePruefen($teilweise, $teilweise['spieltage']));
     $neu = schachAuslosen($turnier, $payload + ['freiePartien' => true]);
     gleich($turnier['runden'], $neu['runden']);
     $freie = array_merge(...array_column($neu['spieltage'][0]['gruppen'], 'freiePaarungen'));
@@ -438,6 +441,52 @@ test('Kompakte Speicherung erhält erfasste Satzpunkte und lässt sich wieder im
     wahr(!array_key_exists('saetze', $kompakt['runden'][0][1]), 'Offenes Spiel braucht keine Satzliste.');
     wahr($turnier == turnierAusSpeicherform($kompakt), 'Satzpunkte müssen das Laden unverändert überstehen.');
     gleich($turnier, importiertesTurnier(['format' => 'turnierverwaltung-backup', 'turnier' => $kompakt], 1));
+});
+
+test('Pausen erhalten Anwesenheit und erlauben maximale Paare oder Dreiergruppen', function (): void {
+    foreach ([
+        [9, ['2-3', '4-5', '6-7', '8-9'], 8],
+        [4, ['1-2', '1-3'], 3],
+        [6, ['1-2', '1-3', '1-4', '1-5', '1-6'], 3],
+        [5, ['1-2', '3-4'], 4],
+    ] as [$n, $offenePaare, $anzahl]) {
+        $basis = neuesTurnier(['durchgaenge' => 2] + schachPayload($n), 1);
+        foreach ($basis['runden'] as $runde) foreach ($runde as $spiel) {
+            if (!in_array(schachPaarSchluessel($spiel['a'], $spiel['b']), $offenePaare, true)) {
+                $basis = turnierErgebnis($basis, $spiel['id'], ['punkteA' => 1, 'punkteB' => 0]);
+            }
+        }
+        for ($lauf = 0; $lauf < 10; $lauf++) {
+            $neu = schachAuslosen($basis, ['anwesend' => range(1, $n), 'datum' => '2026-11-28']);
+            $tag = $neu['spieltage'][0];
+            gleich(range(1, $n), $tag['anwesend']);
+            $spieler = array_merge(...array_column($tag['gruppen'], 'spieler'));
+            gleich($anzahl, count($spieler));
+            gleich($anzahl, count(array_unique($spieler)));
+            gleich($n - $anzahl, count($tag['pausierend']));
+            gleich($basis['runden'], $neu['runden']);
+            gleich($neu['spieltage'], schachSpieltagePruefen($neu, $neu['spieltage']));
+            gleich($neu, importiertesTurnier(['format' => 'turnierverwaltung-backup', 'turnier' => $neu], 1));
+            $kaputt = $neu['spieltage']; $kaputt[0]['pausierend'][] = $spieler[0];
+            apiFehler(fn() => schachSpieltagePruefen($neu, $kaputt));
+        }
+        apiFehler(fn() => schachAuslosen($basis, ['anwesend' => [$n - 1, $n], 'datum' => '2026-11-28', 'paarungen' => []]));
+    }
+    $basis = neuesTurnier(schachPayload(3), 1);
+    foreach ($basis['runden'] as $runde) foreach ($runde as $spiel) {
+        if ($spiel['status'] === 'offen' && schachPaarSchluessel($spiel['a'], $spiel['b']) === '1-2') $basis = turnierErgebnis($basis, $spiel['id'], ['punkteA' => 1, 'punkteB' => 0]);
+    }
+    apiFehler(fn() => schachAuslosen($basis, ['anwesend' => [1, 2], 'datum' => '2026-11-28']));
+    // Ohne Pausen wird keine leere Liste gespeichert; eine leere Liste beim Import fällt weg.
+    $voll = schachAuslosen(neuesTurnier(schachPayload(4), 1), ['anwesend' => [1, 2, 3, 4], 'datum' => '2026-11-28']);
+    wahr(!array_key_exists('pausierend', $voll['spieltage'][0]), 'Leere Pausenliste gespeichert.');
+    $mitLeer = $voll['spieltage']; $mitLeer[0]['pausierend'] = [];
+    gleich($voll['spieltage'], schachSpieltagePruefen($voll, $mitLeer));
+    // Händisch nicht eingeteilte Anwesende pausieren, auch bei gerader Anwesenheit mit Dreiergruppe.
+    $manuell = schachAuslosen(neuesTurnier(schachPayload(4), 1), ['anwesend' => [1, 2, 3, 4], 'datum' => '2026-11-28', 'paarungen' => [[1, 2, 3]]]);
+    $tag = $manuell['spieltage'][0];
+    gleich([1, [4]], [$tag['zentrum'], $tag['pausierend']]);
+    gleich($manuell['spieltage'], schachSpieltagePruefen($manuell, $manuell['spieltage']));
 });
 
 $fehler = 0;

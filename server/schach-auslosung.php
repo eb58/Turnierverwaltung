@@ -115,10 +115,7 @@ function schachAuslosen(array $turnier, array $payload): array
     if (!$offen) throw new ApiError('Das Turnier ist abgeschlossen. Alle Partien sind gespielt.');
     if (($payload['paarungen'] ?? null) !== null) {
         [$gruppen, $zentrum] = schachManuelleGruppen($turnier, $anwesend, $payload['paarungen'], $offen);
-        $tage[] = ['id' => bin2hex(random_bytes(12)), 'datum' => $datum, 'status' => 'aktiv', 'anwesend' => $anwesend,
-            'zentrum' => $zentrum, 'gruppen' => $gruppen, 'freiePartien' => false];
-        $turnier['spieltage'] = $tage;
-        return $turnier;
+        return schachSpieltagAnlegen($turnier, $tage, $datum, $anwesend, $zentrum, $gruppen, false);
     }
     $zentren = $anwesend; shuffle($zentren); $haeufigkeit = array_fill_keys($anwesend, 0);
     foreach ($tage as $tag) if ($tag['zentrum'] !== null && isset($haeufigkeit[$tag['zentrum']])) $haeufigkeit[$tag['zentrum']]++;
@@ -163,7 +160,30 @@ function schachAuslosen(array $turnier, array $payload): array
         }
         break;
     }
-    if ($loesung === null) throw new ApiError('Für diese Anwesenheitsauswahl sind keine vollständigen Turnierpaarungen mehr möglich.');
+    // Falls nicht alle spielen können, maximieren wir die Zahl verschiedener Spieler.
+    // Auch bei gerader Anwesenheit kann eine Dreiergruppe mehr Menschen einteilen.
+    if ($loesung === null) {
+        $besteAnzahl = 0;
+        foreach ([null, ...$anwesend] as $zentrum) {
+            $knoten = $anwesend; shuffle($knoten);
+            if ($zentrum !== null) $knoten[] = $zentrum;
+            $graph = array_fill(0, count($knoten), []);
+            foreach ($knoten as $i => $a) foreach ($knoten as $j => $b) {
+                if ($a !== $b && isset($offen[schachPaarSchluessel($a, $b)])) $graph[$i][] = $j;
+            }
+            $matching = schachMatching($graph);
+            $eingeteilt = []; $zentrumAnzahl = 0;
+            foreach ($matching as $i => $j) if ($j !== -1) {
+                $eingeteilt[$knoten[$i]] = true;
+                if ($knoten[$i] === $zentrum) $zentrumAnzahl++;
+            }
+            if (count($eingeteilt) > $besteAnzahl) {
+                $besteAnzahl = count($eingeteilt);
+                $loesung = [$knoten, $matching, $zentrumAnzahl === 2 ? $zentrum : null];
+            }
+        }
+    }
+    if ($loesung === null) throw new ApiError('Zwischen den anwesenden Spielern sind keine Turnierpartien mehr offen.');
     [$knoten, $matching, $zentrum] = $loesung;
     $gruppen = []; $dreier = null;
     foreach ($matching as $i => $j) {
@@ -183,13 +203,23 @@ function schachAuslosen(array $turnier, array $payload): array
     }
     if ($dreier !== null) $gruppen[] = $dreier;
     shuffle($gruppen);
-    $tage[] = ['id' => bin2hex(random_bytes(12)), 'datum' => $datum, 'status' => 'aktiv', 'anwesend' => $anwesend,
+    return schachSpieltagAnlegen($turnier, $tage, $datum, $anwesend, $zentrum, $gruppen, $freieErlaubt);
+}
+
+// Anwesende ohne Gruppe pausieren; eine leere Pausenliste wird nicht gespeichert.
+function schachSpieltagAnlegen(array $turnier, array $tage, string $datum, array $anwesend, ?int $zentrum, array $gruppen, bool $freieErlaubt): array
+{
+    $tag = ['id' => bin2hex(random_bytes(12)), 'datum' => $datum, 'status' => 'aktiv', 'anwesend' => $anwesend,
         'zentrum' => $zentrum, 'gruppen' => $gruppen, 'freiePartien' => $freieErlaubt];
+    $pausierend = array_values(array_diff($anwesend, array_merge(...array_column($gruppen, 'spieler'))));
+    if ($pausierend) $tag['pausierend'] = $pausierend;
+    $tage[] = $tag;
     $turnier['spieltage'] = $tage;
     return $turnier;
 }
 
-// Von der Turnierleitung festgelegte Einteilung. Die Reihenfolge der Gruppen entspricht der Brettfolge.
+// Von der Turnierleitung festgelegte Einteilung. Die Reihenfolge der Gruppen entspricht der Brettfolge;
+// nicht eingeteilte Anwesende pausieren.
 function schachManuelleGruppen(array $turnier, array $anwesend, mixed $paarungen, array $offen): array
 {
     $fehler = fn(string $text = 'Die Paarungen passen nicht zur Anwesenheit.') => throw new ApiError($text);
@@ -213,9 +243,7 @@ function schachManuelleGruppen(array $turnier, array $anwesend, mixed $paarungen
         }
         $gruppen[] = ['typ' => $dreier ? 'dreier' : 'paar', 'spieler' => $ids, 'spiele' => $spiele, 'freiePaarungen' => []];
     }
-    if (count($verteilt) !== count($anwesend) || ($zentrum !== null) !== (count($anwesend) % 2 === 1)) {
-        $fehler('Bitte alle Anwesenden auf Paare verteilen, bei ungerader Anzahl mit genau einer Dreiergruppe.');
-    }
+    if (!$gruppen) $fehler('Bitte mindestens ein Brett besetzen.');
     return [$gruppen, $zentrum];
 }
 
@@ -257,7 +285,15 @@ function schachSpieltagePruefen(array $turnier, mixed $tage): array
             $gesehen[$id] = true;
         }
         $zentrum = $tag['zentrum'] ?? null;
-        if (count($anwesend) % 2 ? (!is_int($zentrum) || !isset($gesehen[$zentrum])) : $zentrum !== null) $fehler();
+        $pausierend = $tag['pausierend'] ?? [];
+        if (!is_array($pausierend) || !array_is_list($pausierend)) $fehler();
+        $pausen = [];
+        foreach ($pausierend as $id) {
+            if (!is_int($id) || !isset($gesehen[$id]) || isset($pausen[$id])) $fehler();
+            $pausen[$id] = true;
+        }
+        $spielende = count($anwesend) - count($pausierend);
+        if ($spielende < 2 || ($spielende % 2 ? (!is_int($zentrum) || !isset($gesehen[$zentrum])) : $zentrum !== null)) $fehler();
         $gruppen = $tag['gruppen'] ?? null; $verteilt = []; $spielIds = []; $dreierAnzahl = 0; $sauber = [];
         if (!is_array($gruppen) || !array_is_list($gruppen)) $fehler();
         foreach ($gruppen as $gruppe) {
@@ -268,7 +304,7 @@ function schachSpieltagePruefen(array $turnier, mixed $tage): array
                 || !is_array($spiele) || !array_is_list($spiele) || !is_array($freie) || !array_is_list($freie)) $fehler();
             if ($dreier) { $dreierAnzahl++; if ($ids[0] !== $zentrum) $fehler(); }
             foreach ($ids as $id) {
-                if (!is_int($id) || !isset($gesehen[$id]) || isset($verteilt[$id])) $fehler();
+                if (!is_int($id) || !isset($gesehen[$id]) || isset($verteilt[$id]) || isset($pausen[$id])) $fehler();
                 $verteilt[$id] = true;
             }
             $paarAnzahl = []; $gruppeIds = array_flip($ids);
@@ -293,9 +329,10 @@ function schachSpieltagePruefen(array $turnier, mixed $tage): array
             } elseif (count($paarAnzahl) !== 1 || reset($paarAnzahl) < 1 || reset($paarAnzahl) > ($turnier['durchgaenge'] ?? 1)) $fehler();
             $sauber[] = ['typ' => $gruppe['typ'], 'spieler' => $ids, 'spiele' => $spiele, 'freiePaarungen' => $freieSauber];
         }
-        if (count($verteilt) !== count($anwesend) || $dreierAnzahl !== count($anwesend) % 2) $fehler();
+        if (count($verteilt) !== $spielende || $dreierAnzahl !== $spielende % 2) $fehler();
         $result[] = ['id' => $tag['id'], 'datum' => $datum, 'status' => $tag['status'], 'anwesend' => $anwesend,
             'zentrum' => $zentrum, 'gruppen' => $sauber, 'freiePartien' => $tag['freiePartien']];
+        if ($pausierend) $result[count($result) - 1]['pausierend'] = $pausierend;
     }
     return $result;
 }
