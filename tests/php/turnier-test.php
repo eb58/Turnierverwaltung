@@ -477,6 +477,21 @@ test('Pausen erhalten Anwesenheit und erlauben maximale Paare oder Dreiergruppen
         if ($spiel['status'] === 'offen' && schachPaarSchluessel($spiel['a'], $spiel['b']) === '1-2') $basis = turnierErgebnis($basis, $spiel['id'], ['punkteA' => 1, 'punkteB' => 0]);
     }
     apiFehler(fn() => schachAuslosen($basis, ['anwesend' => [1, 2], 'datum' => '2026-11-28']));
+    // Offen sind nur 1-2, 1-3 und 1-4: Je Spieltag pausiert einer von 2, 3, 4, und zwar reihum.
+    for ($lauf = 0; $lauf < 10; $lauf++) {
+        $stern = neuesTurnier(schachPayload(4), 1);
+        foreach ($stern['runden'] as $runde) foreach ($runde as $spiel) {
+            if ($spiel['a'] !== 1 && $spiel['b'] !== 1) $stern = turnierErgebnis($stern, $spiel['id'], ['punkteA' => 1, 'punkteB' => 0]);
+        }
+        $pausen = [];
+        for ($tag = 0; $tag < 3; $tag++) {
+            $stern = schachSpieltagBeenden(schachAuslosen($stern, ['anwesend' => [1, 2, 3, 4], 'datum' => '2026-11-28']));
+            $pausen = [...$pausen, ...$stern['spieltage'][$tag]['pausierend']];
+            gleich(1, $stern['spieltage'][$tag]['zentrum']);
+        }
+        sort($pausen);
+        gleich([2, 3, 4], $pausen);
+    }
     // Ohne Pausen wird keine leere Liste gespeichert; eine leere Liste beim Import fällt weg.
     $voll = schachAuslosen(neuesTurnier(schachPayload(4), 1), ['anwesend' => [1, 2, 3, 4], 'datum' => '2026-11-28']);
     wahr(!array_key_exists('pausierend', $voll['spieltage'][0]), 'Leere Pausenliste gespeichert.');

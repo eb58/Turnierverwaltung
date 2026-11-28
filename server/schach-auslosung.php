@@ -88,6 +88,44 @@ function schachEinzeltage(array $turnier, array $tage, array $anwesend): array
     return $zaehler;
 }
 
+// Höchstzahl verschiedener Spieler, die mit offenen Partien in Paaren und höchstens einer Dreiergruppe spielen können.
+function schachMaxSpielende(array $spieler, array $offen): int
+{
+    $beste = 0;
+    foreach ([null, ...$spieler] as $zentrum) {
+        // Eine Kopie des Zentrums erlaubt genau zwei verschiedene Gegner.
+        $knoten = $zentrum === null ? $spieler : [...$spieler, $zentrum];
+        $graph = array_fill(0, count($knoten), []);
+        foreach ($knoten as $i => $a) foreach ($knoten as $j => $b) {
+            if ($a !== $b && isset($offen[schachPaarSchluessel($a, $b)])) $graph[$i][] = $j;
+        }
+        $eingeteilt = [];
+        foreach (schachMatching($graph) as $i => $j) if ($j !== -1) $eingeteilt[$knoten[$i]] = true;
+        $beste = max($beste, count($eingeteilt));
+    }
+    return $beste;
+}
+
+/**
+ * Wählt, wer pausiert, wenn nicht alle Anwesenden eine offene Partie bekommen. Wer bisher seltener pausiert hat,
+ * pausiert zuerst, solange die Höchstzahl Spielender erhalten bleibt; bei Gleichstand entscheidet der Zufall.
+ */
+function schachPausenWaehlen(array $tage, array $anwesend, array $offen): array
+{
+    $anzahl = schachMaxSpielende($anwesend, $offen);
+    if ($anzahl < 2) throw new ApiError('Zwischen den anwesenden Spielern sind keine Turnierpartien mehr offen.');
+    $pausen = array_fill_keys($anwesend, 0);
+    foreach ($tage as $tag) foreach ($tag['pausierend'] ?? [] as $id) if (isset($pausen[$id])) $pausen[$id]++;
+    $reihenfolge = $anwesend; shuffle($reihenfolge);
+    usort($reihenfolge, fn(int $a, int $b): int => $pausen[$a] <=> $pausen[$b]);
+    $pausierend = [];
+    foreach ($reihenfolge as $id) {
+        if (count($anwesend) - count($pausierend) === $anzahl) break;
+        if (schachMaxSpielende(array_values(array_diff($anwesend, [...$pausierend, $id])), $offen) === $anzahl) $pausierend[] = $id;
+    }
+    return array_values(array_intersect($anwesend, $pausierend));
+}
+
 function schachAuslosen(array $turnier, array $payload): array
 {
     if (!istSchach($turnier)) throw new ApiError('Die Anwesenheitsauslosung ist für Schachturniere verfügbar.');
@@ -117,14 +155,16 @@ function schachAuslosen(array $turnier, array $payload): array
         [$gruppen, $zentrum] = schachManuelleGruppen($turnier, $anwesend, $payload['paarungen'], $offen);
         return schachSpieltagAnlegen($turnier, $tage, $datum, $anwesend, $zentrum, $gruppen, false);
     }
-    $zentren = $anwesend; shuffle($zentren); $haeufigkeit = array_fill_keys($anwesend, 0);
+    // Mit freien Partien können immer alle spielen; sonst pausieren nur so viele wie nötig.
+    $spielend = $freieErlaubt ? $anwesend : array_values(array_diff($anwesend, schachPausenWaehlen($tage, $anwesend, $offen)));
+    $zentren = $spielend; shuffle($zentren); $haeufigkeit = array_fill_keys($spielend, 0);
     foreach ($tage as $tag) if ($tag['zentrum'] !== null && isset($haeufigkeit[$tag['zentrum']])) $haeufigkeit[$tag['zentrum']]++;
     usort($zentren, fn(int $a, int $b): int => $haeufigkeit[$a] <=> $haeufigkeit[$b]);
-    if (count($anwesend) % 2 === 0) $zentren = [null];
+    if (count($spielend) % 2 === 0) $zentren = [null];
     // Geschützte Spieler bekommen weder einen Platz neben dem Zentrum der Dreiergruppe noch ein Paar mit nur einer offenen Partie.
-    $versuchen = function (array $geschuetzt, bool $frei) use ($anwesend, $zentren, $offen): ?array {
+    $versuchen = function (array $geschuetzt, bool $frei) use ($spielend, $zentren, $offen): ?array {
         foreach ($zentren as $zentrum) {
-            $knoten = $anwesend; shuffle($knoten);
+            $knoten = $spielend; shuffle($knoten);
             // Eine Kopie des Zentrums erlaubt genau zwei verschiedene Gegner.
             if ($zentrum !== null) $knoten[] = $zentrum;
             $graph = array_fill(0, count($knoten), []);
@@ -145,8 +185,8 @@ function schachAuslosen(array $turnier, array $payload): array
     };
     // Wer schon an mehr Spieltagen nur eine Partie hatte, wird zuerst geschützt; jeder weitere nur, solange
     // die offenen Partien noch eine vollständige Einteilung zulassen. Nur eine Partie trifft so möglichst die anderen.
-    $einzeltage = schachEinzeltage($turnier, $tage, $anwesend);
-    $reihenfolge = $anwesend; shuffle($reihenfolge);
+    $einzeltage = schachEinzeltage($turnier, $tage, $spielend);
+    $reihenfolge = $spielend; shuffle($reihenfolge);
     usort($reihenfolge, fn(int $a, int $b): int => $einzeltage[$b] <=> $einzeltage[$a]);
     $loesung = null;
     foreach ([false, true] as $frei) {
@@ -160,30 +200,7 @@ function schachAuslosen(array $turnier, array $payload): array
         }
         break;
     }
-    // Falls nicht alle spielen können, maximieren wir die Zahl verschiedener Spieler.
-    // Auch bei gerader Anwesenheit kann eine Dreiergruppe mehr Menschen einteilen.
-    if ($loesung === null) {
-        $besteAnzahl = 0;
-        foreach ([null, ...$anwesend] as $zentrum) {
-            $knoten = $anwesend; shuffle($knoten);
-            if ($zentrum !== null) $knoten[] = $zentrum;
-            $graph = array_fill(0, count($knoten), []);
-            foreach ($knoten as $i => $a) foreach ($knoten as $j => $b) {
-                if ($a !== $b && isset($offen[schachPaarSchluessel($a, $b)])) $graph[$i][] = $j;
-            }
-            $matching = schachMatching($graph);
-            $eingeteilt = []; $zentrumAnzahl = 0;
-            foreach ($matching as $i => $j) if ($j !== -1) {
-                $eingeteilt[$knoten[$i]] = true;
-                if ($knoten[$i] === $zentrum) $zentrumAnzahl++;
-            }
-            if (count($eingeteilt) > $besteAnzahl) {
-                $besteAnzahl = count($eingeteilt);
-                $loesung = [$knoten, $matching, $zentrumAnzahl === 2 ? $zentrum : null];
-            }
-        }
-    }
-    if ($loesung === null) throw new ApiError('Zwischen den anwesenden Spielern sind keine Turnierpartien mehr offen.');
+    if ($loesung === null) throw new ApiError('Für diese Anwesenheitsauswahl sind keine Turnierpaarungen möglich.');
     [$knoten, $matching, $zentrum] = $loesung;
     $gruppen = []; $dreier = null;
     foreach ($matching as $i => $j) {
